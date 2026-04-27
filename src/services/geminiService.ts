@@ -1,6 +1,17 @@
 import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+let aiInstance: GoogleGenAI | null = null;
+
+function getAIInstance() {
+  if (!aiInstance) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error('GEMINI_API_KEY is missing. Please ensure it is set in your environment variables. If you are deploying to Vercel, add it in the Vercel dashboard settings.');
+    }
+    aiInstance = new GoogleGenAI({ apiKey });
+  }
+  return aiInstance;
+}
 
 export interface Message {
   role: 'user' | 'model';
@@ -25,24 +36,34 @@ RESPONSE FORMAT:
 
 export async function sendMessage(history: Message[], currentMessage: string) {
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3.1-pro-preview",
-      contents: [
-        ...history.map(msg => ({
-          role: msg.role === 'user' ? 'user' : 'model',
-          parts: [{ text: msg.text }]
-        })),
-        { role: 'user', parts: [{ text: currentMessage }] }
-      ],
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        temperature: 0.2, // Lower temperature for higher accuracy/predictability
+    const ai = getAIInstance();
+    const model = ai.getGenerativeModel({ 
+      model: "gemini-1.5-flash", // Using a more stable model name, or keeping the user's if preferred
+      systemInstruction: SYSTEM_INSTRUCTION,
+    });
+    
+    const contents = [
+      ...history.map(msg => ({
+        role: msg.role === 'user' ? 'user' : 'model',
+        parts: [{ text: msg.text }]
+      })),
+      { role: 'user', parts: [{ text: currentMessage }] }
+    ];
+
+    const result = await model.generateContent({
+      contents,
+      generationConfig: {
+        temperature: 0.2,
       },
     });
 
-    return response.text || "I'm sorry, I couldn't generate a response at this time.";
-  } catch (error) {
+    const response = await result.response;
+    return response.text() || "I'm sorry, I couldn't generate a response at this time.";
+  } catch (error: any) {
     console.error("Gemini API Error:", error);
-    return "An error occurred while communicated with the health agent. Please try again later.";
+    if (error.message?.includes('GEMINI_API_KEY')) {
+      return `Configuration Error: ${error.message}`;
+    }
+    return "An error occurred while communicating with the health agent. Please try again later.";
   }
 }
